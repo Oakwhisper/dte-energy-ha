@@ -3,10 +3,10 @@
   "name": "DTE Energy",
   "codeowners": ["@therealcybermattlee"],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": ["recorder"],
   "documentation": "https://github.com/therealcybermattlee/dte-energy-ha",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/therealcybermattlee/dte-energy-ha/issues",
   "requirements": [],
-  "version": "1.1.0"
+  "version": "1.2.0"
 }

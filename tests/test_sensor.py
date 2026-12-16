@@ -2,22 +2,22 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch, AsyncMock
-import pytest
+from unittest.mock import MagicMock
 
+import pytest
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.const import UnitOfEnergy, UnitOfVolume
 
-from custom_components.dte_energy.sensor import (
-    DTEElectricMeterSensor,
-    DTEGasMeterSensor,
-    async_setup_entry,
-)
-from custom_components.dte_energy.coordinator import DTEEnergyCoordinator
 from custom_components.dte_energy.const import (
     DOMAIN,
     SERVICE_TYPE_ELECTRIC,
     SERVICE_TYPE_GAS,
+)
+from custom_components.dte_energy.coordinator import DTEEnergyCoordinator
+from custom_components.dte_energy.sensor import (
+    DTEElectricMeterSensor,
+    DTEGasMeterSensor,
+    async_setup_entry,
 )
 
 ELECTRIC_DATA = {

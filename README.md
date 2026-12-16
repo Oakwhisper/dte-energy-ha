@@ -7,6 +7,7 @@ A custom Home Assistant integration that fetches energy usage data from DTE Ener
 - **Electric Usage Tracking**: Hourly kWh readings with 13 months of history
 - **Gas Usage Tracking**: Daily readings in cubic feet with 13 months of history
 - **Combined Links Supported**: DTE now issues a single share link that contains both electric and gas usage — one link creates both sensors
+- **Hourly Electric / Daily Gas in the Energy Dashboard**: every interval reading is injected into HA's long-term statistics at its own timestamp (13 months backfilled), so the dashboard shows real hourly kWh bars and daily gas bars — not one jump per poll
 - **Energy Dashboard Compatible**: Sensors are configured with the correct device class and state class for full Home Assistant Energy Dashboard integration
 - **Automatic Service Detection**: The integration detects which services your link contains (electric, gas, or both)
 
@@ -64,19 +65,25 @@ For a combined link, each service gets its own device so the meters stay clearly
 
 ## Energy Dashboard Setup
 
-The sensors are automatically compatible with the Home Assistant Energy Dashboard:
+The integration offers two ways to feed the Energy Dashboard:
+
+**Recommended — imported statistics (full granularity):**
 
 1. Go to **Settings** > **Dashboards** > **Energy**
-2. Under **Electricity grid**, click **Add consumption**
-3. Select **DTE Electric Meter**
-4. Under **Gas consumption**, click **Add gas source**
-5. Select **DTE Gas Meter**
+2. Under **Electricity grid**, click **Add consumption** and switch to the **Statistics** tab
+3. Select **DTE Electric usage (hourly)**
+4. Under **Gas consumption**, click **Add gas source**, switch to **Statistics**, and select **DTE Gas usage (daily)**
+
+This source injects every Green Button interval at its own timestamp — hourly bars for electric, daily for gas — and backfills up to 13 months of history on first setup. It uses the same mechanism as Tibber/Octopus integrations (external long-term statistics with source `dte_energy`), so you do **not** need an entity history sensor for the dashboard.
+
+**Alternative — the cumulative sensors:** select **DTE Electric Meter** / **DTE Gas Meter** instead. Simpler, but resolution is limited to one change per daily poll. Pick one of the two options per fuel; selecting both double-counts.
 
 You can configure utility rates directly in the Energy Dashboard settings to track costs.
 
 ## Data Updates
 
 - Data is fetched once every 24 hours by default
+- After each fetch, new interval readings are appended to long-term statistics (resume-safe: a restart continues from the last imported row; rows upsert by timestamp)
 - DTE typically updates usage data with a 1-2 day delay
 - Historical data (up to 13 months) is available through the Green Button format
 
@@ -109,6 +116,7 @@ You can configure utility rates directly in the Energy Dashboard settings to tra
 
 - **Data Format**: Green Button XML (ESPI/NAESB standard); ZIP-packaged feeds are unpacked automatically
 - **Update Interval**: 24 hours (configurable)
+- **Statistics Import**: external long-term statistics `dte_energy:electric_usage` (kWh, hourly) and `dte_energy:gas_usage` (ft³, daily), cumulative-sum rows stamped at each reading's UTC start
 - **Units**:
   - Electric: kWh
   - Gas: ft³ (cubic feet)

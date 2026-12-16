@@ -2,24 +2,22 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
-import pytest
+from unittest.mock import AsyncMock
 
-from homeassistant import config_entries
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from custom_components.dte_energy.const import (
-    DOMAIN,
-    CONF_USAGE_LINK,
-    CONF_SERVICE_TYPE,
-    CONF_SERVICE_TYPES,
-    SERVICE_TYPE_ELECTRIC,
-    SERVICE_TYPE_GAS,
-)
 from custom_components.dte_energy.config_flow import (
     DTEEnergyConfigFlow,
     _validate_link_format,
+)
+from custom_components.dte_energy.const import (
+    CONF_SERVICE_TYPE,
+    CONF_SERVICE_TYPES,
+    CONF_USAGE_LINK,
+    SERVICE_TYPE_ELECTRIC,
+    SERVICE_TYPE_GAS,
 )
 
 

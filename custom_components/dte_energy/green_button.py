@@ -145,19 +145,23 @@ class _ServiceState:
 
     def finalize(self) -> dict[str, Any]:
         readings = sorted(self.readings, key=lambda r: r["start_time"] or 0)
-        total = sum(r["value"] for r in readings)
         if self.service_type == SERVICE_TYPE_ELECTRIC:
             unit = "kWh"
         else:
             unit = "ft³"
             if self.uom in _UOM_GAS_THERM_CCF:
-                total *= CCF_TO_CUBIC_FEET
+                for reading in readings:
+                    reading["value"] *= CCF_TO_CUBIC_FEET
+        total = sum(r["value"] for r in readings)
         return {
             "total_usage": round(total, 3),
             "unit": unit,
             "reading_count": len(readings),
             "latest_reading": readings[-1] if readings else None,
             "service_type": self.service_type,
+            # Full per-interval series (electric: hourly, gas: daily) in
+            # display units; consumed by the statistics importer.
+            "readings": readings,
         }
 
 

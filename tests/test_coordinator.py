@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock
+
 import pytest
 
+from custom_components.dte_energy.const import SERVICE_TYPE_ELECTRIC, SERVICE_TYPE_GAS
 from custom_components.dte_energy.coordinator import (
     DTEEnergyCoordinator,
     validate_usage_link,
 )
-from custom_components.dte_energy.const import SERVICE_TYPE_ELECTRIC, SERVICE_TYPE_GAS
 
 
 def make_mock_response(body: str, status: int = 200, content_type: str = "application/xml"):
