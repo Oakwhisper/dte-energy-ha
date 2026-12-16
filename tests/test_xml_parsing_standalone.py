@@ -34,7 +34,7 @@ class TestElectricXMLParsing:
         electric = result[SERVICE_TYPE_ELECTRIC]
         assert electric["service_type"] == SERVICE_TYPE_ELECTRIC
         assert electric["reading_count"] == 3
-        # Values: 1500, 1200, 800 with powerOfTenMultiplier=-3
+        # Values: raw Wh 1500, 1200, 800 (uom 72 -> kWh)
         # Total = (1500 + 1200 + 800) * 0.001 = 3.5 kWh
         assert electric["total_usage"] == 3.5
 
@@ -79,7 +79,7 @@ class TestCombinedXMLParsing:
         electric = result[SERVICE_TYPE_ELECTRIC]
         gas = result[SERVICE_TYPE_GAS]
 
-        # Electric: 1500 + 1200 (multiplier -3) + 800 = 3.5 kWh across blocks
+        # Electric: raw Wh 1500 + 1200 + 800 = 3.5 kWh across blocks
         assert electric["reading_count"] == 3
         assert electric["total_usage"] == 3.5
         assert electric["unit"] == "kWh"
@@ -174,6 +174,75 @@ class TestEdgeCases:
 
         assert set(result) == {SERVICE_TYPE_GAS}
         assert result[SERVICE_TYPE_GAS]["total_usage"] == 200
+
+
+def _electric_feed(values, uom=None, multiplier=None):
+    uom_xml = f"<espi:uom>{uom}</espi:uom>" if uom is not None else ""
+    mult_xml = (
+        f"<espi:powerOfTenMultiplier>{multiplier}</espi:powerOfTenMultiplier>"
+        if multiplier is not None
+        else ""
+    )
+    readings = "".join(
+        f"<espi:IntervalReading>"
+        f"<espi:timePeriod><espi:start>{1000 + i}</espi:start></espi:timePeriod>"
+        f"<espi:value>{v}</espi:value>"
+        f"</espi:IntervalReading>"
+        for i, v in enumerate(values)
+    )
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom" xmlns:espi="http://naesb.org/espi">
+        <entry>
+            <content>
+                <espi:ReadingType>
+                    <espi:commodity>1</espi:commodity>
+                    {uom_xml}
+                    {mult_xml}
+                </espi:ReadingType>
+            </content>
+        </entry>
+        <entry>
+            <content>
+                <espi:IntervalBlock>{readings}</espi:IntervalBlock>
+            </content>
+        </entry>
+    </feed>"""
+
+
+class TestElectricUnitScaling:
+    """Electric values must arrive in kWh regardless of feed units."""
+
+    def test_uom_wh_converts_to_kwh(self):
+        # DTE combined feed: raw watt-hours, multiplier 0.
+        result = green_button.parse_green_button(
+            [_electric_feed([1487, 1200, 800], uom=72, multiplier=0)]
+        )
+        electric = result[SERVICE_TYPE_ELECTRIC]
+        assert electric["unit"] == "kWh"
+        assert electric["total_usage"] == 3.487
+        assert electric["latest_reading"]["value"] == 0.8
+
+    def test_uom_kwh_passthrough(self):
+        result = green_button.parse_green_button(
+            [_electric_feed([1.5, 2.5], uom=132, multiplier=0)]
+        )
+        assert result[SERVICE_TYPE_ELECTRIC]["total_usage"] == 4.0
+
+    def test_multiplier_applied_within_uom(self):
+        # Multiplier scales inside the uom family: 1,500,000 x 10^-3 Wh = 1500 Wh.
+        result = green_button.parse_green_button(
+            [_electric_feed([1500000], uom=72, multiplier=-3)]
+        )
+        assert result[SERVICE_TYPE_ELECTRIC]["total_usage"] == 1.5
+
+    def test_no_reading_type_wh_sized_fallback(self):
+        # No units at all: hourly values in the hundreds must be Wh.
+        result = green_button.parse_green_button([_electric_feed([900, 1487, 320])])
+        assert result[SERVICE_TYPE_ELECTRIC]["total_usage"] == 2.707
+
+    def test_no_reading_type_kwh_sized_left_alone(self):
+        result = green_button.parse_green_button([_electric_feed([1.2, 0.9, 2.4])])
+        assert result[SERVICE_TYPE_ELECTRIC]["total_usage"] == 4.5
 
 
 if __name__ == "__main__":

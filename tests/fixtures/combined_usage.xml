@@ -22,7 +22,7 @@
       <espi:ReadingType>
         <espi:commodity>1</espi:commodity>
         <espi:uom>72</espi:uom>
-        <espi:powerOfTenMultiplier>-3</espi:powerOfTenMultiplier>
+        <espi:powerOfTenMultiplier>0</espi:powerOfTenMultiplier>
       </espi:ReadingType>
     </content>
   </entry>

@@ -18,9 +18,12 @@ Grouping strategy (defensive — no public spec for the combined feed):
 from __future__ import annotations
 
 import io
+import logging
 import xml.etree.ElementTree as ET
 import zipfile
 from typing import Any
+
+_LOGGER = logging.getLogger(__name__)
 
 NAMESPACES = {
     "atom": "http://www.w3.org/2005/Atom",
@@ -37,8 +40,14 @@ _KIND_TO_SERVICE = {0: SERVICE_TYPE_ELECTRIC, 1: SERVICE_TYPE_GAS}
 # espi ReadingType commodity -> service type (1 = electricity, 7 = natural gas)
 _COMMODITY_TO_SERVICE = {1: SERVICE_TYPE_ELECTRIC, 7: SERVICE_TYPE_GAS}
 # espi ReadingType uom codes
-_UOM_ELECTRIC = {72, 132}  # Wh, kWh
+_UOM_WH = 72
+_UOM_KWH = 132
+_UOM_ELECTRIC = {_UOM_WH, _UOM_KWH}
 _UOM_GAS_THERM_CCF = {119, 169}  # therm, CCF
+# No household's *median hourly* consumption exceeds 100 kWh, while raw
+# watt-hour readings mediate in the hundreds. Used only when the feed
+# carries no ReadingType units for electric.
+_WH_MEDIAN_THRESHOLD = 100.0
 
 
 def _int_or_none(text: str | None) -> int | None:
@@ -143,10 +152,36 @@ class _ServiceState:
                 }
             )
 
+    def _electric_scale(self, readings: list[dict[str, Any]]) -> float:
+        """Scale factor turning multiplier-scaled readings into kWh.
+
+        ESPI uom 72 means watt-hours and 132 means kilowatt-hours. DTE's
+        combined feed serves raw Wh; applying only the multiplier and
+        labelling the result kWh inflated usage 1000x. When the feed has
+        no ReadingType units, fall back on reading magnitude.
+        """
+        if self.uom == _UOM_WH:
+            return 0.001
+        if self.uom == _UOM_KWH:
+            return 1.0
+        values = sorted(abs(r["value"]) for r in readings if r["value"] is not None)
+        if values and values[len(values) // 2] > _WH_MEDIAN_THRESHOLD:
+            _LOGGER.warning(
+                "DTE electric readings have no ReadingType units; median "
+                "%.1f looks like watt-hours - converting to kWh",
+                values[len(values) // 2],
+            )
+            return 0.001
+        return 1.0
+
     def finalize(self) -> dict[str, Any]:
         readings = sorted(self.readings, key=lambda r: r["start_time"] or 0)
         if self.service_type == SERVICE_TYPE_ELECTRIC:
             unit = "kWh"
+            scale = self._electric_scale(readings)
+            if scale != 1.0:
+                for reading in readings:
+                    reading["value"] *= scale
         else:
             unit = "ft³"
             if self.uom in _UOM_GAS_THERM_CCF:

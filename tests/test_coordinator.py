@@ -39,8 +39,8 @@ class TestGreenButtonXMLParsing:
         assert electric["service_type"] == SERVICE_TYPE_ELECTRIC
         assert electric["unit"] == "kWh"
         assert electric["reading_count"] == 3
-        # Values are 1500, 1200, 800 with powerOfTenMultiplier=-3 (divide by 1000)
-        # Total = (1500 + 1200 + 800) * 0.001 = 3.5 kWh
+        # Values are raw Wh 1500, 1200, 800 (uom 72) -> divided by 1000
+        # Total = (1500 + 1200 + 800) Wh = 3.5 kWh
         assert electric["total_usage"] == 3.5
 
     async def test_parse_gas_data(self, hass, gas_usage_xml: str):
