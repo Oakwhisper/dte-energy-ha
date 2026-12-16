@@ -5,6 +5,7 @@ DOMAIN = "dte_energy"
 # Configuration keys
 CONF_USAGE_LINK = "usage_link"
 CONF_SERVICE_TYPE = "service_type"
+CONF_SERVICE_TYPES = "service_types"
 
 # Service types
 SERVICE_TYPE_ELECTRIC = "electric"

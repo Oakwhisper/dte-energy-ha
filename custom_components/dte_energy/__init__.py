@@ -8,7 +8,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN, CONF_USAGE_LINK, CONF_SERVICE_TYPE
+from .const import CONF_SERVICE_TYPE, CONF_SERVICE_TYPES, CONF_USAGE_LINK, DOMAIN
 from .coordinator import DTEEnergyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -21,9 +21,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})
 
     usage_link = entry.data[CONF_USAGE_LINK]
-    service_type = entry.data.get(CONF_SERVICE_TYPE)
+    service_types = entry.data.get(CONF_SERVICE_TYPES)
+    if not service_types:
+        legacy_service_type = entry.data.get(CONF_SERVICE_TYPE)
+        if legacy_service_type:
+            service_types = [legacy_service_type]
 
-    coordinator = DTEEnergyCoordinator(hass, usage_link, service_type)
+    coordinator = DTEEnergyCoordinator(
+        hass, usage_link, service_types=service_types, config_entry=entry
+    )
 
     # Fetch initial data
     await coordinator.async_config_entry_first_refresh()

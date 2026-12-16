@@ -7,15 +7,15 @@ import re
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
-    DOMAIN,
-    CONF_USAGE_LINK,
     CONF_SERVICE_TYPE,
+    CONF_SERVICE_TYPES,
+    CONF_USAGE_LINK,
+    DOMAIN,
     SERVICE_TYPE_ELECTRIC,
     SERVICE_TYPE_GAS,
 )
@@ -23,9 +23,9 @@ from .coordinator import validate_usage_link
 
 _LOGGER = logging.getLogger(__name__)
 
-# Valid URL pattern for DTE usage links
+# Valid URL pattern for DTE usage links (query strings/fragments tolerated)
 DTE_LINK_PATTERN = re.compile(
-    r"^https://usagedata\.dteenergy\.com/link/[a-f0-9-]+$",
+    r"^https://usagedata\.dteenergy\.com/link/[a-f0-9-]+(?:[?#/].*)?$",
     re.IGNORECASE
 )
 
@@ -48,7 +48,7 @@ async def _validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str
         _LOGGER.error("Error validating DTE link: %s", err)
         raise CannotConnect(f"Could not connect to DTE Energy: {err}") from err
 
-    if not result.get("service_type"):
+    if not result.get("service_types"):
         raise CannotConnect("Could not determine service type from data")
 
     return result
@@ -81,15 +81,25 @@ class DTEEnergyConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
             else:
-                service_type = info["service_type"]
-                service_name = "Electric" if service_type == SERVICE_TYPE_ELECTRIC else "Gas"
+                service_types = info["service_types"]
+                if SERVICE_TYPE_ELECTRIC in service_types and SERVICE_TYPE_GAS in service_types:
+                    title = "DTE Electric & Gas"
+                elif SERVICE_TYPE_GAS in service_types:
+                    title = "DTE Gas"
+                else:
+                    title = "DTE Electric"
+
+                entry_data: dict[str, Any] = {
+                    CONF_USAGE_LINK: usage_link,
+                    CONF_SERVICE_TYPES: service_types,
+                }
+                if len(service_types) == 1:
+                    # Back-compat key for older code paths / downgrades.
+                    entry_data[CONF_SERVICE_TYPE] = service_types[0]
 
                 return self.async_create_entry(
-                    title=f"DTE {service_name}",
-                    data={
-                        CONF_USAGE_LINK: usage_link,
-                        CONF_SERVICE_TYPE: service_type,
-                    },
+                    title=title,
+                    data=entry_data,
                 )
 
         return self.async_show_form(

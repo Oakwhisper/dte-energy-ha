@@ -4,23 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
-
 from custom_components.dte_energy.const import DOMAIN
 
-
-@pytest.fixture
-def hass(event_loop) -> Generator[HomeAssistant, None, None]:
-    """Create a Home Assistant instance for testing."""
-    hass = HomeAssistant()
-    hass.config.components.add("persistent_notification")
-    yield hass
-    event_loop.run_until_complete(hass.async_stop())
+# The `hass` fixture comes from pytest-homeassistant-custom-component.
 
 
 @pytest.fixture
@@ -52,7 +42,42 @@ def gas_usage_xml(fixtures_path: Path) -> str:
 
 
 @pytest.fixture
+def combined_usage_xml(fixtures_path: Path) -> str:
+    """Load sample combined (electric + gas) usage XML."""
+    return (fixtures_path / "combined_usage.xml").read_text()
+
+
+@pytest.fixture
 def mock_aiohttp_get():
     """Mock aiohttp ClientSession.get."""
     with patch("aiohttp.ClientSession.get") as mock_get:
         yield mock_get
+
+
+class _FakeAsyncCM:
+    """Minimal async context manager yielding a fixed value."""
+
+    def __init__(self, value):
+        self._value = value
+
+    async def __aenter__(self):
+        return self._value
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+
+@pytest.fixture
+def patch_client_session():
+    """Patcher factory: aiohttp.ClientSession() yields the given response.
+
+    Usage: ``with patch_client_session(mock_response):``
+    The session's .get() returns an async CM resolving to mock_response.
+    """
+
+    def _patch(mock_response):
+        session = MagicMock()
+        session.get.return_value = _FakeAsyncCM(mock_response)
+        return patch("aiohttp.ClientSession", return_value=_FakeAsyncCM(session))
+
+    return _patch

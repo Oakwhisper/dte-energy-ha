@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "DTE Energy Setup",
-        "description": "Enter your DTE Energy usage data link. You can find this in your DTE account under Usage > Usage History > Generate Link.",
+        "description": "Enter your DTE Energy usage data link. Sign in to dteenergy.com, open the Usage section, and generate a shareable Green Button link. A single link now includes both your electric and gas usage.",
         "data": {
           "usage_link": "Usage Data Link"
         },

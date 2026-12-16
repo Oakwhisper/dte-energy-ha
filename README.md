@@ -6,8 +6,9 @@ A custom Home Assistant integration that fetches energy usage data from DTE Ener
 
 - **Electric Usage Tracking**: Hourly kWh readings with 13 months of history
 - **Gas Usage Tracking**: Daily readings in cubic feet with 13 months of history
+- **Combined Links Supported**: DTE now issues a single share link that contains both electric and gas usage — one link creates both sensors
 - **Energy Dashboard Compatible**: Sensors are configured with the correct device class and state class for full Home Assistant Energy Dashboard integration
-- **Automatic Service Detection**: The integration automatically detects whether your link is for electric or gas service
+- **Automatic Service Detection**: The integration detects which services your link contains (electric, gas, or both)
 
 ## Installation
 
@@ -28,13 +29,19 @@ A custom Home Assistant integration that fetches energy usage data from DTE Ener
 
 ## Getting Your DTE Usage Link
 
-1. Log in to your DTE Energy account at [newlook.dteenergy.com](https://newlook.dteenergy.com)
-2. Navigate to **Usage** > **Usage History**
-3. Scroll down to the **Generate Link** section
-4. Click to generate a new link (or copy an existing one)
-5. Copy the full URL - it should look like: `https://usagedata.dteenergy.com/link/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`
+DTE changed its Green Button sharing process: links are now generated from DTE's **Energy Usage Data** portal, and a single link now includes **both electric and gas** usage for your account.
 
-**Note**: You'll need to generate separate links for electric and gas if you have both services.
+1. Sign in at [usage.dteenergy.com](https://usage.dteenergy.com) with your DTE Energy account
+2. Create (or open) a **usage-data share** — if prompted to choose data, select both electric and gas
+3. Copy the share link — it looks like: `https://usagedata.dteenergy.com/link/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`
+
+> **Note**: The link grants anyone who has it read access to your usage history. Treat it like a password.
+
+<details>
+<summary>Older accounts / legacy process</summary>
+
+Previously, links were generated from [newlook.dteenergy.com](https://newlook.dteenergy.com) under **Usage** > **Usage History** > **Generate Link**, and separate links were issued for electric and gas. Existing single-service links continue to work with this integration.
+</details>
 
 ## Configuration
 
@@ -42,22 +49,18 @@ A custom Home Assistant integration that fetches energy usage data from DTE Ener
 2. Click **Add Integration**
 3. Search for "DTE Energy"
 4. Paste your DTE usage data link when prompted
-5. The integration will automatically detect whether it's an electric or gas link
-6. Repeat for additional links (e.g., if you have both electric and gas)
+5. The integration detects which services are in the link and creates the matching sensor(s)
+
+If your link contains both electric and gas data, a single entry sets up both meters — no need to add the integration twice.
 
 ## Sensors
 
-### Electric (if electric link provided)
+| Sensor | Created when | Unit | Device Class |
+|--------|--------------|------|--------------|
+| DTE Electric Meter | link contains electric data | kWh | energy |
+| DTE Gas Meter | link contains gas data | ft³ | gas |
 
-| Sensor | Description | Unit | Device Class |
-|--------|-------------|------|--------------|
-| DTE Electric Meter | Total cumulative electric usage | kWh | energy |
-
-### Gas (if gas link provided)
-
-| Sensor | Description | Unit | Device Class |
-|--------|-------------|------|--------------|
-| DTE Gas Meter | Total cumulative gas usage | ft³ | gas |
+For a combined link, each service gets its own device so the meters stay clearly separated in the device registry. If a link later starts returning an additional service, its sensor is added automatically on the next update.
 
 ## Energy Dashboard Setup
 
@@ -89,7 +92,12 @@ You can configure utility rates directly in the Energy Dashboard settings to tra
 
 - DTE may take 1-2 days to update usage data
 - Check the Home Assistant logs for any error messages
-- Verify the link works by opening it directly in a browser (should download an XML file)
+- Verify the link works by opening it directly in a browser (should download an XML/ZIP Green Button file)
+
+### Only one of electric/gas appears
+
+- Check which services your link actually contains by opening it in a browser — a combined feed lists both electric and gas usage points
+- If you set up the integration with an old single-service link, re-add it with a new combined share link from [usage.dteenergy.com](https://usage.dteenergy.com)
 
 ### Sensor not appearing in Energy Dashboard
 
@@ -99,7 +107,7 @@ You can configure utility rates directly in the Energy Dashboard settings to tra
 
 ## Technical Details
 
-- **Data Format**: Green Button XML (ESPI/NAESB standard)
+- **Data Format**: Green Button XML (ESPI/NAESB standard); ZIP-packaged feeds are unpacked automatically
 - **Update Interval**: 24 hours (configurable)
 - **Units**:
   - Electric: kWh

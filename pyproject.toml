@@ -1,6 +1,6 @@
 [project]
 name = "dte-energy-ha"
-version = "1.0.0"
+version = "1.1.0"
 description = "DTE Energy custom integration for Home Assistant"
 readme = "README.md"
 requires-python = ">=3.11"
