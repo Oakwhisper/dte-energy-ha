@@ -78,7 +78,7 @@ This source injects every Green Button interval at its own timestamp — hourly 
 
 **Alternative — the cumulative sensors:** select **DTE Electric Meter** / **DTE Gas Meter** instead. Simpler, but resolution is limited to one change per daily poll. Pick one of the two options per fuel; selecting both double-counts.
 
-You can configure utility rates directly in the Energy Dashboard settings to track costs.
+When using the imported statistics, costs come from the matching cost series rather than a price field (Home Assistant does not allow price entities or fixed prices on integration-owned statistics): in the same settings, open each source and set **Cost statistic** to **DTE Electric cost** / **DTE Gas cost**. Electric pricing follows the D1.2 time-of-use schedule defined in `rates.py`; update the constants there when DTE's rates change, then clear the two `dte_energy:*_cost` series (Developer Tools → Statistics) to re-price history.
 
 ## Data Updates
 
@@ -117,6 +117,7 @@ You can configure utility rates directly in the Energy Dashboard settings to tra
 - **Data Format**: Green Button XML (ESPI/NAESB standard); ZIP-packaged feeds are unpacked automatically
 - **Update Interval**: 24 hours (configurable)
 - **Statistics Import**: external long-term statistics `dte_energy:electric_usage` (kWh, hourly) and `dte_energy:gas_usage` (ft³, daily), cumulative-sum rows stamped at each reading's UTC start
+- **Cost Import**: `dte_energy:electric_cost` and `dte_energy:gas_cost` (USD series) price every reading — electric at the D1.2 time-of-use table (weekdays 11 a.m.–7 p.m. peak; seasons Jun–Oct / Nov–May), gas at a flat per-CCF rate. Home Assistant rejects price entities on integration-owned statistics, so point the Energy Dashboard's *Cost statistic* (`stat_cost`) at these series. Rates live in `rates.py`
 - **Units**:
   - Electric: kWh
   - Gas: ft³ (cubic feet)

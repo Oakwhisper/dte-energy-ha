@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -12,14 +13,18 @@ from custom_components.dte_energy.const import (
     SERVICE_TYPE_GAS,
 )
 from custom_components.dte_energy.green_button import parse_green_button
+from custom_components.dte_energy.rates import electric_price_per_kwh, gas_cost
 from custom_components.dte_energy.stats_import import (
+    COST_METADATA,
     STATS_METADATA,
     async_import_all_stats,
     async_import_service_stats,
+    build_cost_series,
     build_stat_series,
 )
 
 BASE = 1767225600  # 2026-01-01 00:00:00 UTC
+DETROIT = ZoneInfo("America/Detroit")
 
 
 def _readings(n=3, step=3600, start=BASE, value=1.5):
@@ -121,6 +126,15 @@ def _mock_hass(recorder=True):
     return SimpleNamespace(config=SimpleNamespace(components=components))
 
 
+@pytest.fixture(autouse=True)
+def _fixed_timezone():
+    """Deterministic HA default timezone for cost pricing."""
+    with patch.object(
+        stats_import.dt_util, "get_default_time_zone", return_value=UTC
+    ):
+        yield
+
+
 def _patch_recorder(last_stats=None, added=None):
     """Patch recorder seams; returns list of patch context managers."""
     instance = MagicMock()
@@ -183,7 +197,10 @@ async def test_import_nothing_new_sends_nothing():
     last = {
         "dte_energy:electric_usage": [
             {"start": datetime.fromtimestamp(BASE + 7200, tz=UTC), "sum": 99.0}
-        ]
+        ],
+        "dte_energy:electric_cost": [
+            {"start": datetime.fromtimestamp(BASE + 7200, tz=UTC), "sum": 12.0}
+        ],
     }
     added = []
     ctxs = _patch_recorder(last_stats=last, added=added)
@@ -227,3 +244,91 @@ async def test_metadata_units():
     gas = STATS_METADATA[SERVICE_TYPE_GAS]
     assert gas["unit_of_measurement"] == "ft³"
     assert gas["statistic_id"] == "dte_energy:gas_usage"
+
+
+# --------------------------------------------------------------------------
+# Cost series (D1.2 TOU pricing)
+# --------------------------------------------------------------------------
+
+
+def test_price_table_bands():
+    # Thu Jan 1 2026 19:00 UTC = 14:00 EST -> winter weekday peak.
+    peak = datetime.fromtimestamp(BASE + 19 * 3600, tz=DETROIT)
+    assert electric_price_per_kwh(peak) == 0.24374
+    # 09:00 EST same day -> winter off-peak.
+    off = datetime.fromtimestamp(BASE + 14 * 3600, tz=DETROIT)
+    assert electric_price_per_kwh(off) == 0.15934
+    # Sat Jul 4 2026 17:00 EDT -> weekend: summer off-peak.
+    sat = datetime(2026, 7, 4, 17, 0, tzinfo=DETROIT)
+    assert electric_price_per_kwh(sat) == 0.16144
+    # Wed Jul 1 2026 12:00 EDT -> summer weekday peak.
+    wed = datetime(2026, 7, 1, 12, 0, tzinfo=DETROIT)
+    assert electric_price_per_kwh(wed) == 0.26894
+
+
+def test_peak_window_edges():
+    # Wed Dec 2 2026 (weekday): 10:59 off, 11:00 peak, 18:59 peak, 19:00 off.
+    for hour, want_peak in [(10, False), (11, True), (18, True), (19, False)]:
+        when = datetime(2026, 12, 2, hour, 59, tzinfo=DETROIT)
+        expected = 0.24374 if want_peak else 0.15934
+        assert electric_price_per_kwh(when) == expected, hour
+
+
+def test_gas_cost_flat_rate_per_ccf():
+    # 1 CCF = 100 ft3 at 0.95012 -> $0.95012; 1000 ft3 -> $9.5012.
+    assert gas_cost(100) == pytest.approx(0.95012)
+    assert gas_cost(1000) == pytest.approx(9.5012)
+
+
+def test_build_cost_series_electric_tou_banding():
+    # Hourly readings starting 23:00 UTC Jan 1 = 18:00 EST: one peak hour
+    # (0.24374), then 19:00/20:00/21:00 EST off-peak (0.15934 each).
+    start = BASE + 23 * 3600
+    readings = _readings(4, start=start, value=1.0)
+    stats = build_cost_series(
+        readings, service_type=SERVICE_TYPE_ELECTRIC, tz=DETROIT
+    )
+    assert stats[0]["sum"] == pytest.approx(0.24374)
+    assert stats[1]["sum"] == pytest.approx(0.24374 + 0.15934)
+    assert stats[2]["sum"] == pytest.approx(0.24374 + 2 * 0.15934)
+    assert stats[3]["sum"] == pytest.approx(0.24374 + 3 * 0.15934)
+
+
+def test_build_cost_series_cursor_and_initial_sum():
+    readings = _readings(3, value=100.0)
+    stats = build_cost_series(
+        readings,
+        service_type=SERVICE_TYPE_GAS,
+        tz=DETROIT,
+        after=BASE + 3600,
+        initial_sum=7.0,
+    )
+    assert len(stats) == 1
+    assert stats[0]["sum"] == pytest.approx(7.0 + 100 * 0.0095012)
+
+
+def test_cost_metadata_usd():
+    for service in (SERVICE_TYPE_ELECTRIC, SERVICE_TYPE_GAS):
+        meta = COST_METADATA[service]
+        assert meta["unit_of_measurement"] == "USD"
+        assert meta["unit_class"] is None
+        assert meta["source"] == "dte_energy"
+        assert meta["statistic_id"] == f"dte_energy:{service}_cost"
+
+
+@pytest.mark.asyncio
+async def test_import_sends_usage_and_cost_rows():
+    added = []
+    ctxs = _patch_recorder(last_stats={}, added=added)
+    with ctxs[0], ctxs[1]:
+        count = await async_import_service_stats(
+            _mock_hass(), SERVICE_TYPE_ELECTRIC, _readings(3, value=1.0)
+        )
+    assert count == 3
+    assert len(added) == 2
+    usage_meta, _usage_stats = added[0]
+    cost_meta, cost_stats = added[1]
+    assert usage_meta["statistic_id"] == "dte_energy:electric_usage"
+    assert cost_meta["statistic_id"] == "dte_energy:electric_cost"
+    # BASE 00:00-02:00 UTC = 19:00-21:00 EST: all off-peak winter.
+    assert cost_stats[-1]["sum"] == pytest.approx(3 * 0.15934)

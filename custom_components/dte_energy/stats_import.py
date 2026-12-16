@@ -16,7 +16,7 @@ restart we resume from the last imported row and continue its running sum.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from typing import Any
 
 from homeassistant.components.recorder import get_instance
@@ -31,15 +31,19 @@ from homeassistant.components.recorder.statistics import (
 )
 from homeassistant.const import UnitOfEnergy, UnitOfVolume
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter, VolumeConverter
 
 from .const import DOMAIN, SERVICE_TYPE_ELECTRIC, SERVICE_TYPE_GAS
+from .rates import electric_cost, gas_cost
 
 _LOGGER = logging.getLogger(__name__)
 
 STATS_IDS: dict[str, str] = {
     SERVICE_TYPE_ELECTRIC: f"{DOMAIN}:electric_usage",
     SERVICE_TYPE_GAS: f"{DOMAIN}:gas_usage",
+    SERVICE_TYPE_ELECTRIC + "_cost": f"{DOMAIN}:electric_cost",
+    SERVICE_TYPE_GAS + "_cost": f"{DOMAIN}:gas_cost",
 }
 
 STATS_METADATA: dict[str, StatisticMetaData] = {
@@ -65,6 +69,36 @@ STATS_METADATA: dict[str, StatisticMetaData] = {
     },
 }
 
+# Home Assistant refuses entity/number price on integration-owned
+# statistics and asks for a cost statistic instead, so we price every
+# reading ourselves (correct TOU banding per hour) and ship $ series.
+COST_METADATA: dict[str, StatisticMetaData] = {
+    SERVICE_TYPE_ELECTRIC: {
+        "has_mean": False,
+        "mean_type": StatisticMeanType.NONE,
+        "has_sum": True,
+        "name": "DTE Electric cost",
+        "source": DOMAIN,
+        "statistic_id": STATS_IDS[SERVICE_TYPE_ELECTRIC + "_cost"],
+        "unit_class": None,
+        "unit_of_measurement": "USD",
+    },
+    SERVICE_TYPE_GAS: {
+        "has_mean": False,
+        "mean_type": StatisticMeanType.NONE,
+        "has_sum": True,
+        "name": "DTE Gas cost",
+        "source": DOMAIN,
+        "statistic_id": STATS_IDS[SERVICE_TYPE_GAS + "_cost"],
+        "unit_class": None,
+        "unit_of_measurement": "USD",
+    },
+}
+
+
+def _sorted_readings(readings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(readings, key=lambda r: r.get("start_time") or 0)
+
 
 def build_stat_series(
     readings: list[dict[str, Any]],
@@ -84,7 +118,7 @@ def build_stat_series(
     """
     stats: list[StatisticData] = []
     running = initial_sum
-    for reading in sorted(readings, key=lambda r: r.get("start_time") or 0):
+    for reading in _sorted_readings(readings):
         start_time = reading.get("start_time")
         value = reading.get("value")
         if start_time is None or value is None:
@@ -101,15 +135,79 @@ def build_stat_series(
     return stats
 
 
+def build_cost_series(
+    readings: list[dict[str, Any]],
+    *,
+    service_type: str,
+    tz: tzinfo,
+    initial_sum: float = 0.0,
+    after: float | None = None,
+) -> list[StatisticData]:
+    """Build cumulative $-cost rows, pricing each reading at its local time.
+
+    Electric readings are priced with the D1.2 time-of-use table (peak
+    window evaluated in the HA timezone); gas at the flat per-ft3 rate.
+    """
+    stats: list[StatisticData] = []
+    running = initial_sum
+    for reading in _sorted_readings(readings):
+        start_time = reading.get("start_time")
+        value = reading.get("value")
+        if start_time is None or value is None:
+            continue
+        if after is not None and start_time <= after:
+            continue
+        when = datetime.fromtimestamp(start_time, tz=tz)
+        if service_type == SERVICE_TYPE_ELECTRIC:
+            running += electric_cost(value, when)
+        else:
+            running += gas_cost(value)
+        stats.append(
+            {
+                "start": datetime.fromtimestamp(start_time, tz=UTC),
+                "sum": round(running, 6),
+            }
+        )
+    return stats
+
+
+async def _import_series(
+    hass: HomeAssistant,
+    metadata: StatisticMetaData,
+    stats: list[StatisticData],
+) -> int:
+    if not stats:
+        return 0
+    async_add_external_statistics(hass, metadata, stats)
+    _LOGGER.debug(
+        "Imported %d statistics rows for %s", len(stats), metadata["statistic_id"]
+    )
+    return len(stats)
+
+
+async def _resume_point(
+    hass: HomeAssistant, statistic_id: str
+) -> tuple[float | None, float]:
+    """Return (cursor, running sum) of our last imported row."""
+    last = await get_instance(hass).async_add_executor_job(
+        get_last_statistics, hass, 1, statistic_id, False, {"sum"}
+    )
+    if last and last.get(statistic_id):
+        row = last[statistic_id][0]
+        return row["start"].timestamp(), row.get("sum") or 0.0
+    return None, 0.0
+
+
 async def async_import_service_stats(
     hass: HomeAssistant,
     service_type: str,
     readings: list[dict[str, Any]],
 ) -> int:
-    """Import readings for one service into long-term statistics.
+    """Import usage and cost rows for one service into long-term statistics.
 
-    Returns the number of rows sent to the recorder (0 when nothing new or
-    the recorder component is unavailable).
+    Returns the number of usage rows sent to the recorder (0 when nothing
+    new or the recorder component is unavailable). The cost series keeps
+    its own resume cursor so either can be cleared and rebuilt alone.
     """
     if "recorder" not in hass.config.components:
         _LOGGER.debug(
@@ -119,31 +217,23 @@ async def async_import_service_stats(
         return 0
 
     metadata = STATS_METADATA[service_type]
-    statistic_id = metadata["statistic_id"]
+    after, initial_sum = await _resume_point(hass, metadata["statistic_id"])
+    usage = build_stat_series(readings, initial_sum=initial_sum, after=after)
+    count = await _import_series(hass, metadata, usage)
 
-    # Resume cursor: the last row we imported before (restart-safe).
-    after: float | None = None
-    initial_sum = 0.0
-    last = await get_instance(hass).async_add_executor_job(
-        get_last_statistics, hass, 1, statistic_id, False, {"sum"}
+    cost_metadata = COST_METADATA[service_type]
+    cost_after, cost_sum = await _resume_point(
+        hass, cost_metadata["statistic_id"]
     )
-    if last and last.get(statistic_id):
-        row = last[statistic_id][0]
-        after = row["start"].timestamp()
-        initial_sum = row.get("sum") or 0.0
-
-    stats = build_stat_series(readings, initial_sum=initial_sum, after=after)
-    if not stats:
-        return 0
-
-    async_add_external_statistics(hass, metadata, stats)
-    _LOGGER.debug(
-        "Imported %d %s statistics rows for %s",
-        len(stats),
-        service_type,
-        statistic_id,
+    costs = build_cost_series(
+        readings,
+        service_type=service_type,
+        tz=dt_util.get_default_time_zone(),
+        initial_sum=cost_sum,
+        after=cost_after,
     )
-    return len(stats)
+    await _import_series(hass, cost_metadata, costs)
+    return count
 
 
 async def async_import_all_stats(
