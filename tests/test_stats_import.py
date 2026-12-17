@@ -176,9 +176,10 @@ async def test_import_full_backfill_from_empty_history():
 
 @pytest.mark.asyncio
 async def test_import_resumes_from_last_row():
+    # Real recorder shape: StatisticsRow['start'] is an epoch float.
     last = {
         "dte_energy:gas_usage": [
-            {"start": datetime.fromtimestamp(BASE + 3600, tz=UTC), "sum": 50.0}
+            {"start": float(BASE + 3600), "sum": 50.0}
         ]
     }
     added = []

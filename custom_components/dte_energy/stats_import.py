@@ -194,7 +194,15 @@ async def _resume_point(
     )
     if last and last.get(statistic_id):
         row = last[statistic_id][0]
-        return row["start"].timestamp(), row.get("sum") or 0.0
+        # StatisticsRow['start'] is an epoch float in core (be tolerant of
+        # datetimes too so callers and fakes on either shape work).
+        start = row["start"]
+        cursor = (
+            float(start)
+            if isinstance(start, (int, float))
+            else start.timestamp()
+        )
+        return cursor, row.get("sum") or 0.0
     return None, 0.0
 
 
